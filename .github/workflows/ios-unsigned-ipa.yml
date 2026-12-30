@@ -1,0 +1,81 @@
+name: Yunta · IPA sin firmar (iOS)
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios:
+    name: Build iOS release sin firma
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Instalar Flutter 3.50.4
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.4
+          channel: stable
+          cache: true
+
+      - name: Dependencias
+        run: flutter pub get
+
+      - name: Análisis estático
+        run: flutter analyze
+
+      - name: Tests
+        run: flutter test
+
+      - name: Compilar iOS sin firma
+        run: flutter build ios --release --no-codesign
+
+      - name: Empaquetar .ipa sin firmar
+        run: |
+          set -euo pipefail
+          APP="build/ios/iphoneos/Runner.app"
+          test -d "$APP"
+          /usr/libexec/PlistBuddy -c "Print :NSMotionUsageDescription" "$APP/Info.plist"
+          if /usr/libexec/PlistBuddy -c "Print :NSHealthShareUsageDescription" "$APP/Info.plist" >/dev/null 2>&1; then
+            echo "Error: la app no debe pedir HealthKit en este prototipo" >&2
+            exit 1
+          fi
+          rm -rf build/ipa
+          mkdir -p build/ipa/Payload
+          cp -R "$APP" build/ipa/Payload/Runner.app
+          (cd build/ipa && ditto -c -k --sequesterRsrc --keepParent Payload ../Yunta-unsigned.ipa)
+          ls -lh build/Yunta-unsigned.ipa
+          unzip -l build/Yunta-unsigned.ipa | sed -n '1,15p'
+
+      - name: Subir artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: Yunta-unsigned-ipa
+          path: build/Yunta-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Adjuntar a Release (solo tags v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          FILE="build/Yunta-unsigned.ipa"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$FILE" --clobber
+          else
+            gh release create "$TAG" "$FILE" \
+              --title "Yunta $TAG · IPA sin firmar" \
+              --generate-notes
+          fi
