@@ -2,11 +2,31 @@ import 'package:material_ui/material_ui.dart';
 
 import 'formatting.dart';
 import 'pedometer_service.dart';
+import 'sync_service.dart';
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key, required this.service});
+  const HomePage({
+    super.key,
+    required this.service,
+    this.accountName,
+    this.onSignOut,
+    this.syncEnabled = false,
+    this.syncOutcome,
+    this.syncing = false,
+    this.onEnableSync,
+    this.onRetrySync,
+    this.onRefreshed,
+  });
 
   final PedometerService service;
+  final String? accountName;
+  final VoidCallback? onSignOut;
+  final bool syncEnabled;
+  final SyncOutcome? syncOutcome;
+  final bool syncing;
+  final VoidCallback? onEnableSync;
+  final VoidCallback? onRetrySync;
+  final VoidCallback? onRefreshed;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -26,7 +46,7 @@ class _HomePageState extends State<HomePage> {
     });
   }
 
-  Future<void> _refresh() async {
+  Future<void> _refresh({bool userInitiated = false}) async {
     setState(() => _loading = true);
     try {
       final days = await widget.service.fetchLast7Days();
@@ -37,6 +57,7 @@ class _HomePageState extends State<HomePage> {
         _error = null;
         _loading = false;
       });
+      if (userInitiated) widget.onRefreshed?.call();
     } on PedometerException catch (error) {
       _showFailure(error);
     } catch (_) {
@@ -71,13 +92,26 @@ class _HomePageState extends State<HomePage> {
     return Scaffold(
       body: SafeArea(
         child: RefreshIndicator(
-          onRefresh: _refresh,
+          onRefresh: () => _refresh(userInitiated: true),
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
             children: [
-              _Header(loading: _loading, onRefresh: _refresh),
-              const SizedBox(height: 20),
+              _Header(
+                loading: _loading,
+                onRefresh: () => _refresh(userInitiated: true),
+                accountName: widget.accountName,
+                onSignOut: widget.onSignOut,
+              ),
+              const SizedBox(height: 16),
+              _SyncCard(
+                enabled: widget.syncEnabled,
+                outcome: widget.syncOutcome,
+                syncing: widget.syncing,
+                onEnable: widget.onEnableSync,
+                onRetry: widget.onRetrySync,
+              ),
+              const SizedBox(height: 16),
               if (days == null && _loading)
                 const _LoadingCard()
               else if (days == null)
@@ -88,14 +122,14 @@ class _HomePageState extends State<HomePage> {
                         PedometerErrorKind.unknown,
                         'No se pudieron leer los pasos. Probá de nuevo.',
                       ),
-                  onRetry: _refresh,
+                  onRetry: () => _refresh(userInitiated: true),
                 )
               else ...[
                 _TodayCard(day: days.last, updatedAt: _updatedAt),
                 const SizedBox(height: 16),
                 _WeekCard(days: days),
                 const SizedBox(height: 20),
-                const _PrivacyNote(),
+                _PrivacyNote(syncEnabled: widget.syncEnabled),
               ],
             ],
           ),
@@ -106,10 +140,17 @@ class _HomePageState extends State<HomePage> {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.loading, required this.onRefresh});
+  const _Header({
+    required this.loading,
+    required this.onRefresh,
+    this.accountName,
+    this.onSignOut,
+  });
 
   final bool loading;
   final VoidCallback onRefresh;
+  final String? accountName;
+  final VoidCallback? onSignOut;
 
   @override
   Widget build(BuildContext context) {
@@ -129,6 +170,13 @@ class _Header extends StatelessWidget {
                 ),
               ),
             ),
+            if (onSignOut != null)
+              IconButton(
+                key: const Key('sign-out-button'),
+                tooltip: 'Cerrar sesión',
+                onPressed: onSignOut,
+                icon: const Icon(Icons.logout),
+              ),
             FilledButton.icon(
               key: const Key('refresh-button'),
               onPressed: loading ? null : onRefresh,
@@ -145,13 +193,162 @@ class _Header extends StatelessWidget {
         ),
         const SizedBox(height: 2),
         Text(
-          'Pasos en grupo · prototipo local',
+          accountName != null && accountName!.isNotEmpty
+              ? 'Hola, $accountName'
+              : 'Pasos en grupo',
           style: theme.textTheme.bodyMedium?.copyWith(
             color: colors.onSurfaceVariant,
           ),
         ),
       ],
     );
+  }
+}
+
+class _SyncCard extends StatelessWidget {
+  const _SyncCard({
+    required this.enabled,
+    required this.outcome,
+    required this.syncing,
+    this.onEnable,
+    this.onRetry,
+  });
+
+  final bool enabled;
+  final SyncOutcome? outcome;
+  final bool syncing;
+  final VoidCallback? onEnable;
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+
+    if (!enabled) {
+      return Card(
+        elevation: 0,
+        color: colors.surfaceContainerHighest,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+          child: Row(
+            children: [
+              Icon(Icons.cloud_off_outlined, color: colors.onSurfaceVariant),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Sincronización desactivada',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      'No se sube nada a tu cuenta.',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              TextButton(
+                key: const Key('enable-sync-button'),
+                onPressed: onEnable,
+                child: const Text('Activar'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (syncing) {
+      return Card(
+        elevation: 0,
+        color: colors.secondaryContainer,
+        child: const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              SizedBox(width: 12),
+              Expanded(child: Text('Sincronizando pasos con tu cuenta…')),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final result = outcome;
+    if (result == null || result.status == SyncStatus.notSignedIn) {
+      return const SizedBox.shrink();
+    }
+
+    if (result.status == SyncStatus.failed) {
+      return Card(
+        elevation: 0,
+        color: colors.errorContainer,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+          child: Row(
+            children: [
+              Icon(Icons.cloud_off_outlined, color: colors.onErrorContainer),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  result.errorMessage ??
+                      'No se pudo sincronizar. Se reintentará después.',
+                  style: TextStyle(color: colors.onErrorContainer),
+                ),
+              ),
+              TextButton(
+                key: const Key('retry-sync-button'),
+                onPressed: onRetry,
+                child: const Text('Reintentar'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (result.status == SyncStatus.synced) {
+      final time = result.finishedAt;
+      return Card(
+        elevation: 0,
+        color: colors.secondaryContainer,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          child: Row(
+            key: const Key('sync-ok'),
+            children: [
+              Icon(
+                Icons.cloud_done_outlined,
+                color: colors.onSecondaryContainer,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  time == null
+                      ? 'Pasos sincronizados con tu cuenta.'
+                      : 'Pasos sincronizados con tu cuenta a las ${formatTime(time)}.',
+                  style: TextStyle(color: colors.onSecondaryContainer),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return const SizedBox.shrink();
   }
 }
 
@@ -479,7 +676,9 @@ class _DayRow extends StatelessWidget {
 }
 
 class _PrivacyNote extends StatelessWidget {
-  const _PrivacyNote();
+  const _PrivacyNote({required this.syncEnabled});
+
+  final bool syncEnabled;
 
   @override
   Widget build(BuildContext context) {
@@ -492,8 +691,12 @@ class _PrivacyNote extends StatelessWidget {
         const SizedBox(width: 8),
         Expanded(
           child: Text(
-            'CoreMotion lee los pasos en este iPhone. Sin cuentas, sin servidor, '
-            'sin GPS y sin conexión: los datos no salen del teléfono.',
+            syncEnabled
+                ? 'CoreMotion lee los pasos en este iPhone. Con tu consentimiento '
+                      'se suben solo los pasos por día a tu cuenta; sin GPS ni '
+                      'otros datos.'
+                : 'CoreMotion lee los pasos en este iPhone. Sin tu consentimiento '
+                      'no se sube nada: los datos quedan solo en el teléfono.',
             style: theme.textTheme.bodySmall?.copyWith(color: muted),
           ),
         ),

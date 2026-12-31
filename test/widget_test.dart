@@ -1,8 +1,11 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yunta/consent_store.dart';
 import 'package:yunta/main.dart';
 import 'package:yunta/pedometer_service.dart';
+
+import 'fakes.dart';
 
 List<Map<String, Object>> _payload(int todaySteps) {
   final now = DateTime.now();
@@ -25,6 +28,13 @@ void _useTallViewport(WidgetTester tester) {
   addTearDown(tester.view.resetDevicePixelRatio);
 }
 
+/// App con sesión iniciada y sin permiso de subida, para los tests locales.
+YuntaApp _localOnlyApp(FakeAuthGateway auth) => YuntaApp(
+  auth: auth,
+  consentStore: FakeConsentStore({testUser.id: ConsentStatus.denied}),
+  uploader: FakeStepsUploader(),
+);
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -37,6 +47,8 @@ void main() {
     tester,
   ) async {
     _useTallViewport(tester);
+    final auth = FakeAuthGateway(user: testUser);
+    addTearDown(auth.dispose);
     var calls = 0;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(pedometerChannel, (call) async {
@@ -46,7 +58,7 @@ void main() {
           return _payload(calls == 1 ? 7000 : 9000);
         });
 
-    await tester.pumpWidget(const YuntaApp());
+    await tester.pumpWidget(_localOnlyApp(auth));
     await tester.pumpAndSettle();
 
     expect(calls, 1);
@@ -73,6 +85,8 @@ void main() {
     tester,
   ) async {
     _useTallViewport(tester);
+    final auth = FakeAuthGateway(user: testUser);
+    addTearDown(auth.dispose);
     var allow = false;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(pedometerChannel, (call) async {
@@ -85,7 +99,7 @@ void main() {
           return _payload(12345);
         });
 
-    await tester.pumpWidget(const YuntaApp());
+    await tester.pumpWidget(_localOnlyApp(auth));
     await tester.pumpAndSettle();
 
     expect(find.text('Permiso de pasos'), findsOneWidget);

@@ -36,7 +36,21 @@ jobs:
         run: flutter test
 
       - name: Compilar iOS sin firma
-        run: flutter build ios --release --no-codesign
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SUPABASE_URL}" ] || [ -z "${SUPABASE_ANON_KEY}" ]; then
+            echo "::warning::Faltan los secrets SUPABASE_URL / SUPABASE_ANON_KEY; el IPA se compila sin Supabase configurado."
+          fi
+          if printf '%s' "${SUPABASE_ANON_KEY}" | grep -q 'service_role'; then
+            echo "Error: SUPABASE_ANON_KEY parece ser service_role; usá solo la anon/publishable key." >&2
+            exit 1
+          fi
+          flutter build ios --release --no-codesign \
+            --dart-define=SUPABASE_URL="${SUPABASE_URL}" \
+            --dart-define=SUPABASE_ANON_KEY="${SUPABASE_ANON_KEY}"
 
       - name: Empaquetar .ipa sin firmar
         run: |
@@ -44,6 +58,7 @@ jobs:
           APP="build/ios/iphoneos/Runner.app"
           test -d "$APP"
           /usr/libexec/PlistBuddy -c "Print :NSMotionUsageDescription" "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :NSMotionUsageDescription" "$APP/Info.plist" | grep -q 'consentimiento'
           if /usr/libexec/PlistBuddy -c "Print :NSHealthShareUsageDescription" "$APP/Info.plist" >/dev/null 2>&1; then
             echo "Error: la app no debe pedir HealthKit en este prototipo" >&2
             exit 1

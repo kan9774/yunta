@@ -27,7 +27,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSMotionUsageDescription</key>
-	<string>Yunta usa el contador de pasos del iPhone para mostrar tus pasos de hoy y de los últimos 7 días. Los datos quedan solo en este iPhone.</string>
+	<string>Yunta usa el contador de pasos del iPhone para mostrar tus pasos de hoy y de los últimos 7 días. Solo si aceptás el consentimiento, sube los pasos por día a tu cuenta.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

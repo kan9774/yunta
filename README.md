@@ -1,19 +1,70 @@
 # Yunta
 
-Prototipo Flutter para leer **tus pasos en iPhone**. Muestra los pasos de hoy, los
-de los últimos 7 días (con el total), los km estimados y un botón **Actualizar**.
+App Flutter para iPhone que lee **tus pasos con CoreMotion (`CMPedometer`)**, muestra
+hoy, los últimos 7 días, los km estimados y permite **crear una cuenta y sincronizar
+los pasos por día con Supabase**.
 
-- Sin servidor, sin cuentas, sin GPS y sin permisos de ubicación.
-- Los datos se leen en el teléfono con **CoreMotion (`CMPedometer`)** y no salen de ahí.
-- No usa HealthKit (ver [por qué](#por-qué-coremotion-y-no-healthkit)).
-- No tiene dependencias de terceros en Dart: solo Flutter y `material_ui`.
+- Cuentas con **email y contraseña** + nombre visible (sesión persistente).
+- **Consentimiento explícito** antes del primer envío: si no aceptás, no se sube nada.
+- Sincronización de los **últimos 7 días (hora local)** al abrir y al volver a la app.
+- Sin conexión no rompe: avisa y reintenta al volver a la app o con **Reintentar**.
+- Sin grupos ni ranking todavía.
+- Sin GPS, sin HealthKit y sin permisos de ubicación.
 
-## Pantalla
+## Flujo de la app
 
-- **Hoy**: pasos y km estimados (`pasos × 0,75 m`), con hora de última actualización.
-- **Últimos 7 días**: una fila por día (pasos, km estimados y barra proporcional) y el total.
-- **Actualizar**: vuelve a consultar CoreMotion; también se puede tirar hacia abajo (pull to refresh).
-- Estados de carga, permiso denegado (con instrucciones) y error, con botón **Reintentar**.
+1. **Cuenta**: iniciar sesión o crear cuenta con nombre visible, correo y contraseña.
+2. **Consentimiento** (una sola vez por usuario en el dispositivo): explica que se suben
+   los pasos por día de los últimos 7 días y para qué; «Ahora no» deja todo local.
+3. **Inicio**: pasos de hoy, últimos 7 días, km estimados, estado de sincronización y
+   botón **Actualizar** (también pull to refresh). El estado muestra si se sincronizó,
+   si está sincronizando o si falló y se reintentará.
+4. **Cerrar sesión** desde el ícono de salir en la cabecera.
+
+La pantalla local sigue funcionando aunque rechaces el consentimiento: en ese caso
+muestra «Sincronización desactivada» y un botón **Activar** para volver al consentimiento.
+
+## Supabase
+
+### SQL
+
+La migración está en
+[`supabase/migrations/20261230000000_accounts_and_daily_steps.sql`](supabase/migrations/20261230000000_accounts_and_daily_steps.sql).
+Se puede aplicar con la CLI (`supabase db push`) o pegando el SQL en el **SQL Editor**
+del dashboard.
+
+Incluye:
+
+- `public.profiles (id uuid PK = auth.users.id, name, created_at, updated_at)`.
+- `public.daily_steps (user_id, day date, steps int, updated_at)`, PK `(user_id, day)`.
+- **RLS activado** en ambas tablas: cada usuario autenticado solo lee/inserta/actualiza
+  sus propias filas (sin política de delete).
+- Trigger `daily_steps_preserve_max`: en cualquier `INSERT`/`UPDATE`/upsert guarda
+  `greatest(pasos_actuales, pasos_nuevos)`, así **un upsert nunca baja los pasos** ya
+  guardados para ese día.
+- Trigger `handle_new_user`: crea el perfil al registrarse usando
+  `raw_user_meta_data.name`.
+
+### Configuración en la app y en CI
+
+La app lee la configuración por `--dart-define`:
+
+```bash
+flutter run \
+  --dart-define=SUPABASE_URL=https://tu-proyecto.supabase.co \
+  --dart-define=SUPABASE_ANON_KEY=tu_anon_o_publishable_key
+```
+
+El workflow de GitHub Actions pasa los secrets `SUPABASE_URL` y `SUPABASE_ANON_KEY` como
+`--dart-define` al compilar el IPA. **Nunca** uses ni guardes la `service_role` key en la
+app, en el repo ni en CI (la app además rechaza una clave que contenga `service_role`).
+
+Si faltan los secrets, el IPA igual compila pero la app muestra la pantalla «Supabase no
+configurado» con las instrucciones.
+
+En el dashboard de Supabase conviene revisar **Authentication → Providers → Email**:
+si dejás activada la confirmación por correo, el registro pide confirmar el email antes
+de iniciar sesión; si la desactivás, el registro inicia sesión directo.
 
 ## Por qué CoreMotion y no HealthKit
 
@@ -39,7 +90,8 @@ El workflow [`.github/workflows/ios-unsigned-ipa.yml`](.github/workflows/ios-uns
 se ejecuta en `macos-latest` con Flutter 3.50.4:
 
 1. `flutter pub get`, `flutter analyze`, `flutter test`.
-2. `flutter build ios --release --no-codesign`.
+2. `flutter build ios --release --no-codesign` con
+   `--dart-define=SUPABASE_URL=... --dart-define=SUPABASE_ANON_KEY=...` desde secrets.
 3. Empaqueta `Payload/Runner.app` como `Yunta-unsigned.ipa` y lo sube como artifact
    **Yunta-unsigned-ipa** (30 días).
 4. Si el push es un tag `v*` (por ejemplo `v0.1.0`), adjunta el `.ipa` a un **Release** de GitHub.
@@ -70,16 +122,17 @@ Límites de la cuenta gratuita: la app vence a los **7 días** (AltStore la refr
 la PC) y hay un máximo de **3 apps** instaladas a la vez. Usá solo tu propia cuenta; no
 uses certificados de terceros.
 
-## Limitaciones del prototipo
+## Limitaciones
 
 - `CMPedometer` cuenta lo que registra el **iPhone**; no incluye pasos de un Apple Watch ni
   de otras apps de salud.
 - CoreMotion guarda unos 7 días de historial; la app consulta exactamente esos 7 días.
 - Los km son una **estimación** con zancada fija de 0,75 m; no se mide distancia real.
-- No hay actualización en segundo plano ni notificaciones.
-- HealthKit y la exclusión de cargas manuales quedan para una versión futura con
-  distribución firmada adecuada (por ejemplo, cuenta paga y build propia); no están
-  implementados.
+- La sincronización ocurre al abrir la app, al volver a primer plano, al actualizar y con
+  **Reintentar**; no hay sincronización en segundo plano ni notificaciones.
+- Todavía no hay grupos ni ranking.
+- HealthKit queda para una versión futura con distribución firmada adecuada (por ejemplo,
+  cuenta paga y build propia); no está implementado.
 
 ## Desarrollo
 
@@ -87,12 +140,18 @@ uses certificados de terceros.
 flutter pub get
 flutter analyze
 flutter test
-flutter build ios --release --no-codesign   # solo macOS con Xcode
+flutter build ios --release --no-codesign \
+  --dart-define=SUPABASE_URL=... \
+  --dart-define=SUPABASE_ANON_KEY=...
 ```
 
-- `lib/main.dart`: entrada y tema.
-- `lib/home_page.dart`: pantalla.
-- `lib/pedometer_service.dart`: canal `com.yunta.yunta/pedometer`, modelo y errores.
-- `lib/formatting.dart`: formato es-AR y etiquetas de días.
+- `lib/main.dart`: entrada, inicialización de Supabase y flujo sesión/consentimiento.
+- `lib/auth_gateway.dart`: interfaz de auth e implementación Supabase.
+- `lib/consent_store.dart`: consentimiento persistido por usuario.
+- `lib/sync_service.dart`: lógica de sincronización y upsert (testeable con fakes).
+- `lib/config.dart`: lectura/validación de `SUPABASE_URL` y `SUPABASE_ANON_KEY`.
+- `lib/auth_page.dart`, `lib/consent_page.dart`, `lib/home_page.dart`: pantallas.
+- `lib/pedometer_service.dart`: canal `com.yunta.yunta/pedometer` y CoreMotion.
 - `ios/Runner/AppDelegate.swift`: implementación nativa con `CMPedometer`.
-- `test/`: 10 tests (widgets, parseo, errores y formato) con canal nativo simulado.
+- `test/`: 24 tests (lógica de sincronización, consentimiento, auth, formato, widgets y
+  canal nativo simulado).
