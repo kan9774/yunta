@@ -24,7 +24,12 @@ String realErrorMessage(Object error) {
     return 'Error de Supabase.';
   }
   final text = error.toString().trim();
-  for (final prefix in const ['Exception: ', 'Error: ', 'StateError: ']) {
+  for (final prefix in const [
+    'Exception: ',
+    'Error: ',
+    'StateError: ',
+    'Bad state: ',
+  ]) {
     if (text.startsWith(prefix)) {
       final withoutPrefix = text.substring(prefix.length).trim();
       if (withoutPrefix.isNotEmpty) return withoutPrefix;

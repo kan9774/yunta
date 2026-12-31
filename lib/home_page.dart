@@ -235,72 +235,19 @@ class _HomePageState extends State<HomePage> {
     required Key confirmKey,
     required int maxLength,
     bool uppercase = false,
-  }) async {
-    final controller = TextEditingController();
-    String? validationError;
-    final result = await showDialog<String>(
+  }) {
+    return showDialog<String>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: Text(title),
-          content: TextField(
-            key: inputKey,
-            controller: controller,
-            autofocus: true,
-            textCapitalization: uppercase
-                ? TextCapitalization.characters
-                : TextCapitalization.sentences,
-            maxLength: maxLength,
-            decoration: InputDecoration(
-              labelText: label,
-              errorText: validationError,
-              border: const OutlineInputBorder(),
-            ),
-            onSubmitted: (_) => _submitDialogText(
-              dialogContext: dialogContext,
-              controller: controller,
-              uppercase: uppercase,
-              setValidationError: (value) =>
-                  setDialogState(() => validationError = value),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('Cancelar'),
-            ),
-            FilledButton(
-              key: confirmKey,
-              onPressed: () => _submitDialogText(
-                dialogContext: dialogContext,
-                controller: controller,
-                uppercase: uppercase,
-                setValidationError: (value) =>
-                    setDialogState(() => validationError = value),
-              ),
-              child: Text(confirmLabel),
-            ),
-          ],
-        ),
+      builder: (_) => _TextPromptDialog(
+        title: title,
+        label: label,
+        confirmLabel: confirmLabel,
+        inputKey: inputKey,
+        confirmKey: confirmKey,
+        maxLength: maxLength,
+        uppercase: uppercase,
       ),
     );
-    controller.dispose();
-    return result;
-  }
-
-  void _submitDialogText({
-    required BuildContext dialogContext,
-    required TextEditingController controller,
-    required bool uppercase,
-    required ValueChanged<String?> setValidationError,
-  }) {
-    var value = controller.text.trim();
-    if (uppercase) value = value.toUpperCase();
-    if (value.isEmpty) {
-      setValidationError('Ingresá un valor.');
-      return;
-    }
-    Navigator.of(dialogContext).pop(value);
   }
 
   void _showFailure(PedometerException error) {
@@ -595,6 +542,83 @@ class _SyncCard extends StatelessWidget {
     }
 
     return const SizedBox.shrink();
+  }
+}
+
+class _TextPromptDialog extends StatefulWidget {
+  const _TextPromptDialog({
+    required this.title,
+    required this.label,
+    required this.confirmLabel,
+    required this.inputKey,
+    required this.confirmKey,
+    required this.maxLength,
+    required this.uppercase,
+  });
+
+  final String title;
+  final String label;
+  final String confirmLabel;
+  final Key inputKey;
+  final Key confirmKey;
+  final int maxLength;
+  final bool uppercase;
+
+  @override
+  State<_TextPromptDialog> createState() => _TextPromptDialogState();
+}
+
+class _TextPromptDialogState extends State<_TextPromptDialog> {
+  final _controller = TextEditingController();
+  String? _validationError;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    var value = _controller.text.trim();
+    if (widget.uppercase) value = value.toUpperCase();
+    if (value.isEmpty) {
+      setState(() => _validationError = 'Ingresá un valor.');
+      return;
+    }
+    Navigator.of(context).pop(value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        key: widget.inputKey,
+        controller: _controller,
+        autofocus: true,
+        textCapitalization: widget.uppercase
+            ? TextCapitalization.characters
+            : TextCapitalization.sentences,
+        maxLength: widget.maxLength,
+        decoration: InputDecoration(
+          labelText: widget.label,
+          errorText: _validationError,
+          border: const OutlineInputBorder(),
+        ),
+        onSubmitted: (_) => _submit(),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          key: widget.confirmKey,
+          onPressed: _submit,
+          child: Text(widget.confirmLabel),
+        ),
+      ],
+    );
   }
 }
 
