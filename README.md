@@ -8,7 +8,10 @@ los pasos por día con Supabase**.
 - **Consentimiento explícito** antes del primer envío: si no aceptás, no se sube nada.
 - Sincronización de los **últimos 7 días (hora local)** al abrir y al volver a la app.
 - Sin conexión no rompe: avisa y reintenta al volver a la app o con **Reintentar**.
-- Sin grupos ni ranking todavía.
+- **Grupos y ranking semanal**: crear grupo, unirse con código, compartir el código
+  y salir del grupo; ranking de lunes a domingo (fecha local) con corona al primero
+  (a todos si empatan; sin corona si hay 0 pasos). Se actualiza al abrir y al
+  deslizar hacia abajo.
 - Sin GPS, sin HealthKit y sin permisos de ubicación.
 
 ## Flujo de la app
@@ -19,7 +22,10 @@ los pasos por día con Supabase**.
 3. **Inicio**: pasos de hoy, últimos 7 días, km estimados, estado de sincronización y
    botón **Actualizar** (también pull to refresh). El estado muestra si se sincronizó,
    si está sincronizando o si falló y se reintentará.
-4. **Cerrar sesión** desde el ícono de salir en la cabecera.
+4. **Grupo**: si no tenés grupo, creá uno o unite con el código de invitación.
+   Dentro del grupo se ve el código para compartir, el ranking semanal y el botón
+   **Salir del grupo** (si sos el creador, salir elimina el grupo).
+5. **Cerrar sesión** desde el ícono de salir en la cabecera.
 
 La pantalla local sigue funcionando aunque rechaces el consentimiento: en ese caso
 muestra «Sincronización desactivada» y un botón **Activar** para volver al consentimiento.
@@ -28,9 +34,10 @@ muestra «Sincronización desactivada» y un botón **Activar** para volver al c
 
 ### SQL
 
-La migración está en
-[`supabase/migrations/20261230000000_accounts_and_daily_steps.sql`](supabase/migrations/20261230000000_accounts_and_daily_steps.sql).
-Se puede aplicar con la CLI (`supabase db push`) o pegando el SQL en el **SQL Editor**
+Las migraciones están en
+[`supabase/migrations/20261230000000_accounts_and_daily_steps.sql`](supabase/migrations/20261230000000_accounts_and_daily_steps.sql)
+y [`supabase/migrations/20261230000001_groups_and_weekly_ranking.sql`](supabase/migrations/20261230000001_groups_and_weekly_ranking.sql).
+Se pueden aplicar con la CLI (`supabase db push`) o pegando cada SQL en el **SQL Editor**
 del dashboard.
 
 Incluye:
@@ -44,6 +51,21 @@ Incluye:
   guardados para ese día.
 - Trigger `handle_new_user`: crea el perfil al registrarse usando
   `raw_user_meta_data.name`.
+
+La segunda migración agrega grupos y ranking **sin modificar la anterior**:
+
+- `public.groups (id, name, invite_code único, owner_id, created_at)`.
+- `public.group_members (group_id, user_id, joined_at)`, PK `(group_id, user_id)`.
+- **RLS**: cada usuario solo ve los grupos a los que pertenece y su propia
+  membresía; el dueño puede borrar su grupo y cada miembro puede borrar su
+  membresía para salir.
+- Funciones `security definer` con `search_path = public`:
+  `create_group(name)`, `join_group(code)` y `weekly_ranking(group_id)`.
+- `weekly_ranking` verifica que el usuario sea miembro, suma solo la semana de
+  lunes a domingo (fecha local) e incluye miembros con 0 pasos; devuelve
+  únicamente `name` y `total`.
+- `daily_steps` sigue cerrada a otros usuarios: nadie puede leer filas ajenas
+  directamente, solo a través del total agregado de `weekly_ranking`.
 
 ### Configuración en la app y en CI
 
@@ -130,7 +152,8 @@ uses certificados de terceros.
 - Los km son una **estimación** con zancada fija de 0,75 m; no se mide distancia real.
 - La sincronización ocurre al abrir la app, al volver a primer plano, al actualizar y con
   **Reintentar**; no hay sincronización en segundo plano ni notificaciones.
-- Todavía no hay grupos ni ranking.
+- El ranking semanal usa la fecha local del servidor de base de datos para
+  definir la semana lunes-domingo y los días subidos en fecha local del iPhone.
 - HealthKit queda para una versión futura con distribución firmada adecuada (por ejemplo,
   cuenta paga y build propia); no está implementado.
 
@@ -147,11 +170,14 @@ flutter build ios --release --no-codesign \
 
 - `lib/main.dart`: entrada, inicialización de Supabase y flujo sesión/consentimiento.
 - `lib/auth_gateway.dart`: interfaz de auth e implementación Supabase.
+- `lib/group_gateway.dart`: grupos, ranking semanal y error con motivo real.
+- `lib/error_messages.dart`: mensajes de error reales de auth y Supabase.
+- `lib/share_service.dart`: compartir código con la hoja nativa de iOS (o copiar).
 - `lib/consent_store.dart`: consentimiento persistido por usuario.
 - `lib/sync_service.dart`: lógica de sincronización y upsert (testeable con fakes).
 - `lib/config.dart`: lectura/validación de `SUPABASE_URL` y `SUPABASE_ANON_KEY`.
 - `lib/auth_page.dart`, `lib/consent_page.dart`, `lib/home_page.dart`: pantallas.
 - `lib/pedometer_service.dart`: canal `com.yunta.yunta/pedometer` y CoreMotion.
 - `ios/Runner/AppDelegate.swift`: implementación nativa con `CMPedometer`.
-- `test/`: 24 tests (lógica de sincronización, consentimiento, auth, formato, widgets y
-  canal nativo simulado).
+- `test/`: tests de sincronización, consentimiento, auth, grupos/ranking, errores
+  reales, migración, formato, widgets y canal nativo simulado.

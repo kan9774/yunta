@@ -8,6 +8,7 @@ import 'auth_page.dart';
 import 'config.dart';
 import 'consent_page.dart';
 import 'consent_store.dart';
+import 'group_gateway.dart';
 import 'home_page.dart';
 import 'pedometer_service.dart';
 import 'setup_page.dart';
@@ -43,6 +44,7 @@ Future<void> main() async {
       auth: SupabaseAuthGateway(client),
       consentStore: const SharedPreferencesConsentStore(),
       uploader: SupabaseStepsUploader(client),
+      groupGateway: SupabaseGroupGateway(client),
     ),
   );
 }
@@ -54,6 +56,7 @@ class YuntaApp extends StatefulWidget {
     this.auth,
     this.consentStore,
     this.uploader,
+    this.groupGateway,
     this.configError,
   });
 
@@ -62,6 +65,7 @@ class YuntaApp extends StatefulWidget {
   final AuthGateway? auth;
   final ConsentStore? consentStore;
   final StepsUploader? uploader;
+  final GroupGateway? groupGateway;
   final String? configError;
 
   @override
@@ -263,6 +267,8 @@ class _YuntaAppState extends State<YuntaApp> with WidgetsBindingObserver {
     return HomePage(
       service: _pedometer,
       accountName: user.name,
+      accountUserId: user.id,
+      groupGateway: widget.groupGateway,
       onSignOut: () => unawaited(_signOut()),
       syncEnabled: syncEnabled,
       syncOutcome: _lastSync,

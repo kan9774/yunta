@@ -1,7 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'error_messages.dart';
 import 'formatting.dart';
+import 'group_gateway.dart';
 import 'pedometer_service.dart';
+import 'share_service.dart';
 import 'sync_service.dart';
 
 class HomePage extends StatefulWidget {
@@ -16,10 +19,13 @@ class HomePage extends StatefulWidget {
     this.onEnableSync,
     this.onRetrySync,
     this.onRefreshed,
+    this.groupGateway,
+    this.accountUserId,
   });
 
   final PedometerService service;
   final String? accountName;
+  final String? accountUserId;
   final VoidCallback? onSignOut;
   final bool syncEnabled;
   final SyncOutcome? syncOutcome;
@@ -27,6 +33,7 @@ class HomePage extends StatefulWidget {
   final VoidCallback? onEnableSync;
   final VoidCallback? onRetrySync;
   final VoidCallback? onRefreshed;
+  final GroupGateway? groupGateway;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -38,6 +45,11 @@ class _HomePageState extends State<HomePage> {
   PedometerException? _error;
   bool _loading = true;
 
+  Group? _group;
+  List<RankingEntry> _ranking = const [];
+  bool _groupBusy = false;
+  String? _groupError;
+
   @override
   void initState() {
     super.initState();
@@ -48,6 +60,11 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _refresh({bool userInitiated = false}) async {
     setState(() => _loading = true);
+    await Future.wait([_loadSteps(), _loadGroup()]);
+    if (userInitiated) widget.onRefreshed?.call();
+  }
+
+  Future<void> _loadSteps() async {
     try {
       final days = await widget.service.fetchLast7Days();
       if (!mounted) return;
@@ -57,7 +74,6 @@ class _HomePageState extends State<HomePage> {
         _error = null;
         _loading = false;
       });
-      if (userInitiated) widget.onRefreshed?.call();
     } on PedometerException catch (error) {
       _showFailure(error);
     } catch (_) {
@@ -68,6 +84,223 @@ class _HomePageState extends State<HomePage> {
         ),
       );
     }
+  }
+
+  Future<void> _loadGroup() async {
+    final gateway = widget.groupGateway;
+    if (gateway == null) return;
+    try {
+      final group = await gateway.fetchMyGroup();
+      var ranking = const <RankingEntry>[];
+      if (group != null) {
+        ranking = await gateway.weeklyRanking(group.id);
+      }
+      if (!mounted) return;
+      setState(() {
+        _group = group;
+        _ranking = ranking;
+        _groupError = null;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _groupError = _groupFailureMessage(error));
+    }
+  }
+
+  String _groupFailureMessage(Object error) =>
+      error is GroupFailure ? error.message : realErrorMessage(error);
+
+  Future<void> _runGroupAction(
+    Future<({Group? group, List<RankingEntry> ranking})> Function(
+      GroupGateway gateway,
+    )
+    action,
+  ) async {
+    final gateway = widget.groupGateway;
+    if (gateway == null || _groupBusy) return;
+    setState(() {
+      _groupBusy = true;
+      _groupError = null;
+    });
+    try {
+      final result = await action(gateway);
+      if (!mounted) return;
+      setState(() {
+        _group = result.group;
+        _ranking = result.ranking;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _groupError = _groupFailureMessage(error));
+    } finally {
+      if (mounted) setState(() => _groupBusy = false);
+    }
+  }
+
+  Future<void> _createGroup() async {
+    final name = await _askText(
+      title: 'Crear grupo',
+      label: 'Nombre del grupo',
+      confirmLabel: 'Crear',
+      inputKey: const Key('group-name-input'),
+      confirmKey: const Key('group-name-confirm'),
+      maxLength: 80,
+    );
+    if (name == null || !mounted) return;
+    await _runGroupAction((gateway) async {
+      final group = await gateway.createGroup(name);
+      final ranking = await gateway.weeklyRanking(group.id);
+      return (group: group, ranking: ranking);
+    });
+  }
+
+  Future<void> _joinGroup() async {
+    final code = await _askText(
+      title: 'Unirse a un grupo',
+      label: 'Código de invitación',
+      confirmLabel: 'Unirse',
+      inputKey: const Key('group-code-input'),
+      confirmKey: const Key('group-code-confirm'),
+      maxLength: 16,
+      uppercase: true,
+    );
+    if (code == null || !mounted) return;
+    await _runGroupAction((gateway) async {
+      final group = await gateway.joinGroup(code);
+      final ranking = await gateway.weeklyRanking(group.id);
+      return (group: group, ranking: ranking);
+    });
+  }
+
+  Future<void> _leaveGroup() async {
+    final group = _group;
+    if (group == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Salir del grupo'),
+        content: Text(
+          group.ownerId == widget.accountUserId
+              ? 'Sos el creador: si salís, el grupo "${group.name}" se elimina para todos.'
+              : '¿Querés salir de "${group.name}"?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            key: const Key('group-leave-confirm'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Salir'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final current = _group;
+    if (current == null) return;
+    await _runGroupAction((gateway) async {
+      await gateway.leaveGroup(current);
+      return (group: null, ranking: const <RankingEntry>[]);
+    });
+  }
+
+  Future<void> _shareCode() async {
+    final group = _group;
+    if (group == null) return;
+    final shared = await shareInviteCode(
+      groupName: group.name,
+      code: group.inviteCode,
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            shared
+                ? 'Código de invitación listo para compartir.'
+                : 'Código copiado: ${group.inviteCode}',
+          ),
+        ),
+      );
+  }
+
+  Future<String?> _askText({
+    required String title,
+    required String label,
+    required String confirmLabel,
+    required Key inputKey,
+    required Key confirmKey,
+    required int maxLength,
+    bool uppercase = false,
+  }) async {
+    final controller = TextEditingController();
+    String? validationError;
+    final result = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text(title),
+          content: TextField(
+            key: inputKey,
+            controller: controller,
+            autofocus: true,
+            textCapitalization: uppercase
+                ? TextCapitalization.characters
+                : TextCapitalization.sentences,
+            maxLength: maxLength,
+            decoration: InputDecoration(
+              labelText: label,
+              errorText: validationError,
+              border: const OutlineInputBorder(),
+            ),
+            onSubmitted: (_) => _submitDialogText(
+              dialogContext: dialogContext,
+              controller: controller,
+              uppercase: uppercase,
+              setValidationError: (value) =>
+                  setDialogState(() => validationError = value),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              key: confirmKey,
+              onPressed: () => _submitDialogText(
+                dialogContext: dialogContext,
+                controller: controller,
+                uppercase: uppercase,
+                setValidationError: (value) =>
+                    setDialogState(() => validationError = value),
+              ),
+              child: Text(confirmLabel),
+            ),
+          ],
+        ),
+      ),
+    );
+    controller.dispose();
+    return result;
+  }
+
+  void _submitDialogText({
+    required BuildContext dialogContext,
+    required TextEditingController controller,
+    required bool uppercase,
+    required ValueChanged<String?> setValidationError,
+  }) {
+    var value = controller.text.trim();
+    if (uppercase) value = value.toUpperCase();
+    if (value.isEmpty) {
+      setValidationError('Ingresá un valor.');
+      return;
+    }
+    Navigator.of(dialogContext).pop(value);
   }
 
   void _showFailure(PedometerException error) {
@@ -111,6 +344,19 @@ class _HomePageState extends State<HomePage> {
                 onEnable: widget.onEnableSync,
                 onRetry: widget.onRetrySync,
               ),
+              if (widget.groupGateway != null) ...[
+                const SizedBox(height: 16),
+                _GroupCard(
+                  group: _group,
+                  ranking: _ranking,
+                  busy: _groupBusy,
+                  error: _groupError,
+                  onCreate: _createGroup,
+                  onJoin: _joinGroup,
+                  onShare: _shareCode,
+                  onLeave: _leaveGroup,
+                ),
+              ],
               const SizedBox(height: 16),
               if (days == null && _loading)
                 const _LoadingCard()
@@ -349,6 +595,234 @@ class _SyncCard extends StatelessWidget {
     }
 
     return const SizedBox.shrink();
+  }
+}
+
+class _GroupCard extends StatelessWidget {
+  const _GroupCard({
+    required this.group,
+    required this.ranking,
+    required this.busy,
+    required this.error,
+    required this.onCreate,
+    required this.onJoin,
+    required this.onShare,
+    required this.onLeave,
+  });
+
+  final Group? group;
+  final List<RankingEntry> ranking;
+  final bool busy;
+  final String? error;
+  final VoidCallback onCreate;
+  final VoidCallback onJoin;
+  final VoidCallback onShare;
+  final VoidCallback onLeave;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final current = group;
+    return Card(
+      elevation: 0,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              current == null ? 'Grupo y ranking' : current.name,
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 4),
+            if (current == null)
+              Text(
+                'Creá un grupo o unite con un código para competir esta semana.',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              )
+            else ...[
+              Text(
+                'Código de invitación',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
+                decoration: BoxDecoration(
+                  color: colors.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: SelectableText(
+                  current.inviteCode,
+                  key: const Key('group-invite-code'),
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 2,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton.icon(
+                    key: const Key('share-code-button'),
+                    onPressed: busy ? null : onShare,
+                    icon: const Icon(Icons.share_outlined),
+                    label: const Text('Compartir código'),
+                  ),
+                  OutlinedButton.icon(
+                    key: const Key('leave-group-button'),
+                    onPressed: busy ? null : onLeave,
+                    icon: const Icon(Icons.exit_to_app),
+                    label: const Text('Salir del grupo'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              Divider(height: 1, color: colors.outlineVariant),
+              const SizedBox(height: 14),
+              Text(
+                'Ranking semanal',
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              Text(
+                'De lunes a domingo (fecha local)',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 8),
+              if (ranking.isEmpty)
+                Text(
+                  'Todavía no hay miembros en el ranking.',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                )
+              else
+                _RankingList(ranking: ranking),
+            ],
+            if (current == null) ...[
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton.icon(
+                    key: const Key('create-group-button'),
+                    onPressed: busy ? null : onCreate,
+                    icon: const Icon(Icons.group_add_outlined),
+                    label: const Text('Crear grupo'),
+                  ),
+                  OutlinedButton.icon(
+                    key: const Key('join-group-button'),
+                    onPressed: busy ? null : onJoin,
+                    icon: const Icon(Icons.login),
+                    label: const Text('Unirse con código'),
+                  ),
+                ],
+              ),
+            ],
+            if (busy) ...[
+              const SizedBox(height: 12),
+              const LinearProgressIndicator(),
+            ],
+            if (error != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                key: const Key('group-error'),
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: colors.errorContainer,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  error!,
+                  style: TextStyle(color: colors.onErrorContainer),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RankingList extends StatelessWidget {
+  const _RankingList({required this.ranking});
+
+  final List<RankingEntry> ranking;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final top = topRankingSteps(ranking);
+    return Column(
+      children: [
+        for (var i = 0; i < ranking.length; i++) ...[
+          if (i > 0) Divider(height: 1, color: colors.outlineVariant),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 30,
+                  child: shouldShowCrown(ranking[i].totalSteps, top)
+                      ? Icon(
+                          Icons.emoji_events,
+                          key: Key('crown-${ranking[i].name}'),
+                          color: Colors.amber.shade700,
+                          size: 22,
+                          semanticLabel: 'Corona',
+                        )
+                      : Text(
+                          '${i + 1}',
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                ),
+                Expanded(
+                  child: Text(
+                    ranking[i].name,
+                    style: theme.textTheme.bodyLarge?.copyWith(
+                      fontWeight: i == 0 && top > 0
+                          ? FontWeight.w700
+                          : FontWeight.w500,
+                    ),
+                  ),
+                ),
+                Text(
+                  '${formatSteps(ranking[i].totalSteps)} pasos',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
   }
 }
 

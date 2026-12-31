@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:yunta/auth_gateway.dart';
 import 'package:yunta/consent_store.dart';
+import 'package:yunta/group_gateway.dart';
 import 'package:yunta/pedometer_service.dart';
 import 'package:yunta/sync_service.dart';
 
@@ -16,9 +17,10 @@ class FakeAuthGateway implements AuthGateway {
   final List<Map<String, String>> signInCalls = [];
   final List<Map<String, String>> signUpCalls = [];
   int signOutCalls = 0;
+  final List<Object> failures = [];
 
-  AuthFailure? signInFailure;
-  AuthFailure? signUpFailure;
+  Object? signInFailure;
+  Object? signUpFailure;
   SignUpOutcome signUpOutcome = SignUpOutcome.signedIn;
 
   @override
@@ -40,6 +42,7 @@ class FakeAuthGateway implements AuthGateway {
   }) async {
     signUpCalls.add({'email': email, 'password': password, 'name': name});
     if (signUpFailure != null) throw signUpFailure!;
+    if (failures.isNotEmpty) throw failures.removeAt(0);
     if (signUpOutcome == SignUpOutcome.signedIn) {
       setUser(AppUser(id: 'new-user', email: email, name: name));
     }
@@ -50,6 +53,7 @@ class FakeAuthGateway implements AuthGateway {
   Future<void> signIn({required String email, required String password}) async {
     signInCalls.add({'email': email, 'password': password});
     if (signInFailure != null) throw signInFailure!;
+    if (failures.isNotEmpty) throw failures.removeAt(0);
     setUser(_currentUser ?? testUser);
   }
 
@@ -101,6 +105,71 @@ class UploadCall {
 
   final String userId;
   final List<DailySteps> days;
+}
+
+class FakeGroupGateway implements GroupGateway {
+  FakeGroupGateway({this.group, List<RankingEntry>? ranking})
+    : ranking = ranking ?? [];
+
+  Group? group;
+  List<RankingEntry> ranking;
+  int fetchCalls = 0;
+  int rankingCalls = 0;
+  int leaveCalls = 0;
+  final List<String> createdNames = [];
+  final List<String> joinedCodes = [];
+  Object? fetchFailure;
+  Object? createFailure;
+  Object? joinFailure;
+  Object? rankingFailure;
+  Object? leaveFailure;
+
+  @override
+  Future<Group?> fetchMyGroup() async {
+    fetchCalls++;
+    if (fetchFailure != null) throw fetchFailure!;
+    return group;
+  }
+
+  @override
+  Future<Group> createGroup(String name) async {
+    createdNames.add(name);
+    if (createFailure != null) throw createFailure!;
+    group = Group(
+      id: 'group-new',
+      name: name,
+      inviteCode: 'NEWCODE1',
+      ownerId: testUser.id,
+    );
+    return group!;
+  }
+
+  @override
+  Future<Group> joinGroup(String code) async {
+    joinedCodes.add(code);
+    if (joinFailure != null) throw joinFailure!;
+    group = Group(
+      id: 'group-joined',
+      name: 'Grupo de amigos',
+      inviteCode: code,
+      ownerId: 'owner-other',
+    );
+    return group!;
+  }
+
+  @override
+  Future<List<RankingEntry>> weeklyRanking(String groupId) async {
+    rankingCalls++;
+    if (rankingFailure != null) throw rankingFailure!;
+    return [...ranking];
+  }
+
+  @override
+  Future<void> leaveGroup(Group group) async {
+    leaveCalls++;
+    if (leaveFailure != null) throw leaveFailure!;
+    this.group = null;
+  }
 }
 
 class FakePedometer implements PedometerService {

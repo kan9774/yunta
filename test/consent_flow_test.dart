@@ -201,4 +201,46 @@ void main() {
     expect(find.text('Sincronizar tus pasos'), findsOneWidget);
     expect(uploader.calls, isEmpty);
   });
+
+  testWidgets('muestra el motivo real en errores de login y registro', (
+    tester,
+  ) async {
+    _useTallViewport(tester);
+    final auth = FakeAuthGateway()
+      ..signInFailure = StateError('Falla de red: host inalcanzable')
+      ..signUpFailure = StateError('El correo ya está en uso en el servidor');
+    addTearDown(auth.dispose);
+
+    await tester.pumpWidget(
+      YuntaApp(
+        service: FakePedometer(_days()),
+        auth: auth,
+        consentStore: FakeConsentStore(),
+        uploader: FakeStepsUploader(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byKey(const Key('auth-email')),
+      'ana@example.com',
+    );
+    await tester.enterText(
+      find.byKey(const Key('auth-password')),
+      'secreta123',
+    );
+    await tester.tap(find.byKey(const Key('auth-submit')));
+    await tester.pumpAndSettle();
+    expect(find.text('Falla de red: host inalcanzable'), findsOneWidget);
+
+    await tester.tap(find.text('Crear cuenta').first);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('auth-name')), 'Ana Pérez');
+    await tester.tap(find.byKey(const Key('auth-submit')));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('El correo ya está en uso en el servidor'),
+      findsOneWidget,
+    );
+  });
 }

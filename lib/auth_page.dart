@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'auth_gateway.dart';
+import 'error_messages.dart';
 
 class AuthPage extends StatefulWidget {
   const AuthPage({super.key, required this.auth});
@@ -76,11 +77,11 @@ class _AuthPageState extends State<AuthPage> {
         _loading = false;
         _error = failure.message;
       });
-    } catch (_) {
+    } catch (error) {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = 'No se pudo completar la operación. Intentá de nuevo.';
+        _error = realErrorMessage(error);
       });
     }
   }

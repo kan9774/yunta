@@ -1,5 +1,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'error_messages.dart';
+
 class AppUser {
   const AppUser({required this.id, required this.email, required this.name});
 
@@ -66,10 +68,10 @@ class SupabaseAuthGateway implements AuthGateway {
           ? SignUpOutcome.confirmationRequired
           : SignUpOutcome.signedIn;
     } on AuthException catch (error) {
-      throw AuthFailure(_friendlyMessage(error));
-    } catch (_) {
-      throw const AuthFailure(
-        'No se pudo crear la cuenta. Revisá la conexión e intentá de nuevo.',
+      throw AuthFailure(authErrorMessage(error));
+    } catch (error) {
+      throw AuthFailure(
+        'No se pudo crear la cuenta: ${realErrorMessage(error)}',
       );
     }
   }
@@ -82,10 +84,10 @@ class SupabaseAuthGateway implements AuthGateway {
         password: password,
       );
     } on AuthException catch (error) {
-      throw AuthFailure(_friendlyMessage(error));
-    } catch (_) {
-      throw const AuthFailure(
-        'No se pudo iniciar sesión. Revisá la conexión e intentá de nuevo.',
+      throw AuthFailure(authErrorMessage(error));
+    } catch (error) {
+      throw AuthFailure(
+        'No se pudo iniciar sesión: ${realErrorMessage(error)}',
       );
     }
   }
@@ -110,28 +112,44 @@ class SupabaseAuthGateway implements AuthGateway {
     return AppUser(id: user.id, email: email, name: name);
   }
 
-  static String _friendlyMessage(AuthException error) {
-    final code = error.code?.toLowerCase() ?? '';
-    final message = error.message.toLowerCase();
-    if (code == 'invalid_credentials' || message.contains('invalid login')) {
-      return 'Correo o contraseña incorrectos.';
-    }
-    if (code == 'email_exists' ||
-        code == 'user_already_exists' ||
-        message.contains('already registered')) {
-      return 'Ya existe una cuenta con ese correo.';
-    }
-    if (code == 'weak_password' || message.contains('password')) {
-      return 'La contraseña es demasiado débil (mínimo 6 caracteres).';
-    }
-    if (code == 'email_not_confirmed' ||
-        message.contains('email not confirmed')) {
-      return 'Confirmá tu correo antes de iniciar sesión.';
-    }
-    if (code == 'over_email_send_rate_limit' ||
-        message.contains('rate limit')) {
-      return 'Demasiados intentos seguidos. Esperá un momento y probá de nuevo.';
-    }
-    return 'No se pudo completar la operación. Intentá de nuevo.';
+}
+
+/// Traduce los códigos conocidos de Supabase Auth y conserva el motivo real
+/// del servidor cuando no hay una traducción conocida.
+String authErrorMessage(AuthException error) {
+  final code = error.code?.toLowerCase() ?? '';
+  final message = error.message.toLowerCase();
+  if (code == 'invalid_credentials' || message.contains('invalid login')) {
+    return 'Correo o contraseña incorrectos.';
   }
+  if (code == 'email_exists' ||
+      code == 'user_already_exists' ||
+      message.contains('already registered') ||
+      message.contains('already been registered')) {
+    return 'Ya existe una cuenta con ese correo.';
+  }
+  if (code == 'weak_password' || message.contains('password')) {
+    return 'La contraseña es demasiado débil (mínimo 6 caracteres).';
+  }
+  if (code == 'email_not_confirmed' ||
+      message.contains('email not confirmed')) {
+    return 'Confirmá tu correo antes de iniciar sesión.';
+  }
+  if (code == 'over_email_send_rate_limit' ||
+      code == 'over_request_rate_limit' ||
+      message.contains('rate limit')) {
+    return 'Demasiados intentos seguidos. Esperá un momento y probá de nuevo.';
+  }
+  if (code == 'email_address_invalid' ||
+      code == 'validation_failed' ||
+      message.contains('invalid email') ||
+      message.contains('unable to validate email')) {
+    return 'El correo electrónico no es válido.';
+  }
+  if (code == 'signup_disabled' ||
+      code == 'email_provider_disabled' ||
+      message.contains('signups not allowed')) {
+    return 'El registro con correo está desactivado en Supabase.';
+  }
+  return realErrorMessage(error);
 }

@@ -6,6 +6,7 @@ import UIKit
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private let pedometer = CMPedometer()
   private var pedometerChannel: FlutterMethodChannel?
+  private var shareChannel: FlutterMethodChannel?
 
   override func application(
     _ application: UIApplication,
@@ -26,6 +27,58 @@ import UIKit
       self?.handle(call, result: result)
     }
     pedometerChannel = channel
+
+    let share = FlutterMethodChannel(
+      name: "com.yunta.yunta/share",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    share.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "shareText",
+            let arguments = call.arguments as? [String: Any],
+            let text = arguments["text"] as? String,
+            !text.isEmpty else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      DispatchQueue.main.async {
+        guard let controller = self?.topViewController() else {
+          result(false)
+          return
+        }
+        let activity = UIActivityViewController(
+          activityItems: [text],
+          applicationActivities: nil
+        )
+        if let popover = activity.popoverPresentationController {
+          popover.sourceView = controller.view
+          popover.sourceRect = CGRect(
+            x: controller.view.bounds.midX,
+            y: controller.view.bounds.midY,
+            width: 0,
+            height: 0
+          )
+          popover.permittedArrowDirections = []
+        }
+        controller.present(activity, animated: true) {
+          result(true)
+        }
+      }
+    }
+    shareChannel = share
+  }
+
+  private func topViewController() -> UIViewController? {
+    let scenes = UIApplication.shared.connectedScenes.compactMap {
+      $0 as? UIWindowScene
+    }
+    let window = scenes.flatMap { $0.windows }.first(where: { $0.isKeyWindow })
+      ?? scenes.first?.windows.first
+      ?? self.window
+    var top = window?.rootViewController
+    while let presented = top?.presentedViewController {
+      top = presented
+    }
+    return top
   }
 
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
